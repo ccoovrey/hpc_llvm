@@ -25,4 +25,5 @@ target_link_libraries(llvm_tool
   clangTooling
   clangBasic
   clangASTMatchers
+  clangRewrite
 )

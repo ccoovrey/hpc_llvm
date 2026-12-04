@@ -3,8 +3,10 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Frontend/CompilerInstance.h"
 #include "clang/Frontend/FrontendActions.h"
+#include "clang/Rewrite/Core/Rewriter.h"
 #include "clang/Tooling/CommonOptionsParser.h"
 #include "clang/Tooling/Tooling.h"
+#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <map>
@@ -16,6 +18,16 @@ using namespace clang;
 using namespace clang::driver;
 using namespace clang::tooling;
 using namespace llvm;
+
+static cl::OptionCategory MyToolCategory("LLVM LibTool options");
+
+// loop unrolling method
+static cl::opt<unsigned> UnrollFactor(
+    "unroll-factor",
+    cl::desc("Loop unroll factor (must evenly divide loop iteration count)"),
+    cl::value_desc("factor"),
+    cl::init(1),
+    cl::cat(MyToolCategory));
 
 // start of namespace
 namespace {
@@ -43,7 +55,7 @@ public:
     if (!S)
       return true;
 
-    // here statements inside the body are counted.
+    // here statements inside the body are counted
     if (S != Body) {
       ++StatementCount;
     }
@@ -116,6 +128,9 @@ private:
 // consumer class for function analysis
 class FunctionAnalysisConsumer : public ASTConsumer {
 public:
+  explicit FunctionAnalysisConsumer(unsigned UnrollFactor)
+      : UnrollFactor(UnrollFactor) {}
+
   void HandleTranslationUnit(ASTContext &Ctx) override {
     TranslationUnitDecl *TU = Ctx.getTranslationUnitDecl();
 
@@ -136,30 +151,53 @@ public:
              << "  Arguments:  " << Func.NumArgs << "\n"
              << "  Statements: " << Func.NumStatements << "\n"
              << "  Loops:      " << Func.NumLoops << "\n"
-             << "  Calls:      " << Func.NumCalls << "\n";
+             << "  Calls:      " << Func.NumCalls << "\n"
+             << "  Unroll Factor: " << UnrollFactor << "\n";
     }
   }
+
+private:
+  unsigned UnrollFactor;
 };
 
 // action class for function analysis
 class FunctionAnalysisAction : public ASTFrontendAction {
 public:
+  explicit FunctionAnalysisAction(unsigned UnrollFactor)
+      : UnrollFactor(UnrollFactor) {}
+
   std::unique_ptr<ASTConsumer> CreateASTConsumer(CompilerInstance &CI,
                                                  StringRef file) override {
     (void)CI;
     (void)file;
-    return std::make_unique<FunctionAnalysisConsumer>();
+    return std::make_unique<FunctionAnalysisConsumer>(UnrollFactor);
   }
+
+private:
+  unsigned UnrollFactor;
+};
+
+// action factory class for unroll
+class UnrollActionFactory : public FrontendActionFactory {
+public:
+  explicit UnrollActionFactory(unsigned UnrollFactor)
+      : UnrollFactor(UnrollFactor) {}
+
+  std::unique_ptr<FrontendAction> create() override {
+    return std::make_unique<FunctionAnalysisAction>(UnrollFactor);
+  }
+
+private:
+  unsigned UnrollFactor;
 };
 
 }
 // end of namespace
 
-static cl::OptionCategory MyToolCategory("LLVM LibTool options");
 
 int main(int argc, const char **argv) {
 
-  // parse command-line args passed to your code
+  // parse command-line args passed to code
   auto ExpectedParser = CommonOptionsParser::create(argc, argv, MyToolCategory);
 
   if (!ExpectedParser) {
@@ -167,10 +205,17 @@ int main(int argc, const char **argv) {
     return 1;
   }
 
-  // create a new LibTooling instance
+  if (UnrollFactor == 0) {
+    errs() << "Error: --unroll-factor must be greater than 0.\n";
+    return 1;
+  }
+
+  // new LibTooling instance
   CommonOptionsParser &op = ExpectedParser.get();
   ClangTool Tool(op.getCompilations(), op.getSourcePathList());
 
-  // run the LibTool
-  return Tool.run(newFrontendActionFactory<FunctionAnalysisAction>().get());
+  UnrollActionFactory Factory(UnrollFactor.getValue());
+
+  // run LibTool
+  return Tool.run(&Factory);
 }
