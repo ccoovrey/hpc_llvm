@@ -28,12 +28,13 @@ sudo apt install libclang-18-dev llvm-18-dev
 cd hpc_llvm
 
 rm -rf build
-cmake -S . -B build -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm -DClang_DIR=/usr/lib/llvm-18/lib/cmake/clang
-cmake -S . -B build
+cmake -S . -B build -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm -DClang_DIR=/usr/lib/llvm-18/lib/cmake/clang 
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 cmake --build build
 
 # to run lib tool
-./build/hello src/cg.cpp -- -I../some_dir/hpc_llvm/include
+cd build
+./llvm_tool -p . ../src/cg.cpp
 ```
 
